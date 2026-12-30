@@ -27,7 +27,7 @@ function el(tag, cls, text) {
 const icon = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`
 const avatar = who => el('span', `av ${who}`, FACE[who])
 
-let state = { sessions: [], reels: [], cwd: '' }, api, muted = true, current, heading, replying
+let state = { sessions: [], reels: [], cwd: '' }, api, muted = localStorage.muted === '1', current, heading, replying
 const nodes = new Map()
 
 function build(r) {
@@ -140,14 +140,25 @@ function play(n) {
   current?.video.stop()
   current = n
   heading = null
-  n.video.play(!muted)
+  n.video.play(audible())
   if (n === feed.lastElementChild || n.nextElementSibling === feed.lastElementChild) api.more?.()
 }
+// Browsers keep a page silent until its first click, tap or key.
+const audible = () => !muted && navigator.userActivation.hasBeenActive
+let silent = !navigator.userActivation.hasBeenActive, woke = -1e9
+function wake() {
+  if (!silent || !navigator.userActivation.hasBeenActive) return
+  silent = false
+  woke = performance.now()
+  if (!muted) current?.video.sound(true)
+}
+for (const e of ['pointerup', 'keydown']) addEventListener(e, wake, true)
+
 function onTap(n) {
   let timer
   return () => {
     if (timer) { clearTimeout(timer); timer = null; return press(n, 'like') }
-    timer = setTimeout(() => { timer = null; muted = !muted; n.video.sound(!muted) }, 280)
+    timer = setTimeout(() => { timer = null; if (!muted && performance.now() - woke < 1000) return; muted = !muted; localStorage.muted = muted ? 1 : 0; n.video.sound(!muted) }, 280)
   }
 }
 
@@ -243,9 +254,16 @@ function toast(text) {
 }
 
 const only = new URLSearchParams(location.search).get('only')
+const code = new URLSearchParams(location.search).get('pair')
+if (code) {
+  const r = await fetch('/api/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })
+  if (!r.ok) toast((await r.json()).error)
+  history.replaceState(null, '', '/')
+}
 const isLive = !new URLSearchParams(location.search).has('demo') &&
   (await fetch('./', { method: 'HEAD' }).catch(() => null))?.headers.get('x-agent-reels') === 'live'
 if (only) $('header').remove()
+else if (new URLSearchParams(location.search).has('app')) { $('#new').hidden = true; $('h1').textContent = 'Reels demo' }
 else if (!isLive) {
   $('h1').textContent = 'Reels demo'
   $('#repo').hidden = false

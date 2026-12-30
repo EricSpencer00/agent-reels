@@ -1,11 +1,14 @@
 // Turns one reel into a split-screen brainrot video, drawn live on a canvas.
+import { beat, duck, hush, sfx } from './sound.js'
+
 const W = 540, H = 960, MID = 520
 const MONO = 'ui-monospace, Menlo, monospace', SANS = '-apple-system, system-ui, "Segoe UI", sans-serif'
 const COLOR = { claude: '#d97757', codex: '#f4f4f4' }
 const cap = s => s[0].toUpperCase() + s.slice(1)
 const short = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n).replace(/\s\S*$/, '') + '…' : s }
 const speakable = s => short(s.replace(/[`*_#>|{}[\]"\\]/g, ' ').replace(/\/(?:[\w.-]+\/)+/g, ''), 90)
-const pick = (id, list) => list[[...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % list.length]
+const hash = id => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
+const pick = (id, list) => list[hash(id) % list.length]
 
 const OPEN = {
   command: ['Stop scrolling. {a} wants to run this INSANE command.', 'Nobody is talking about what {a} is about to run.', 'POV: {a} found your terminal.'],
@@ -178,20 +181,23 @@ export function video(reel) {
   canvas.height = H
   const c = canvas.getContext('2d')
   const parts = script(reel).map(s => ({ ...s, words: s.say.split(/\s+/) }))
-  let i = 0, t = 0, clock = 0, last = 0, raf = 0, on = false, sound = false, word = 0, speaking = false, turn = 0
+  let i = 0, t = 0, clock = 0, last = 0, raf = 0, on = false, sound = false, word = 0, speaking = false, turn = 0, typed = 0
 
   const seconds = p => Math.max(1.3, p.words.length / 4.6)
+  const HIT = { face: 'boom', cta: 'ding' }
   function speak() {
     const mine = ++turn
     speechSynthesis.cancel()
     speaking = false
+    typed = 0
     if (!sound || !on) return
+    sfx[HIT[parts[i].scene] ?? 'whoosh']()
     const u = new SpeechSynthesisUtterance(parts[i].say)
     u.rate = 1.35
     u.lang = 'en-US'
-    u.onstart = () => { if (mine === turn) speaking = true }
+    u.onstart = () => { if (mine === turn) { speaking = true; duck(true) } }
     u.onboundary = e => { if (mine === turn) word = parts[i].say.slice(0, e.charIndex).split(/\s+/).length - 1 }
-    u.onend = u.onerror = () => { if (mine === turn) speaking = false }
+    u.onend = u.onerror = () => { if (mine === turn) { speaking = false; duck(false) } }
     speechSynthesis.speak(u)
   }
   function draw() {
@@ -231,6 +237,10 @@ export function video(reel) {
     t += dt
     clock += dt
     if (t >= seconds(parts[i]) && !speaking) { i = (i + 1) % parts.length; t = 0; word = 0; speak() }
+    if (sound && parts[i].scene === 'term') {
+      const n = Math.floor(Math.min(t, seconds(parts[i]) * 0.7) * 14)
+      if (n > typed) { typed = n; sfx.key() }
+    }
     draw()
     raf = requestAnimationFrame(frame)
   }
@@ -238,8 +248,8 @@ export function video(reel) {
   draw()
   return {
     canvas,
-    play(withSound) { on = true; sound = withSound; i = 0; t = 0; last = performance.now(); speak(); raf = requestAnimationFrame(frame) },
-    stop() { on = false; turn++; speechSynthesis.cancel(); cancelAnimationFrame(raf) },
-    sound(v) { sound = v; i = 0; t = 0; word = 0; speak() }
+    play(withSound) { on = true; sound = withSound; i = 0; t = 0; last = performance.now(); if (sound) beat(hash(reel.id + reel.agent)); speak(); raf = requestAnimationFrame(frame) },
+    stop() { on = false; turn++; hush(); speechSynthesis.cancel(); cancelAnimationFrame(raf) },
+    sound(v) { sound = v; i = 0; t = 0; word = 0; if (v) beat(hash(reel.id + reel.agent)); else hush(); speak() }
   }
 }
