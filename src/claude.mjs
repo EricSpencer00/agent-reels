@@ -2,7 +2,7 @@ import { start, lines } from './cli.mjs'
 
 const clean = s => String(s ?? '')
 
-function describe(name, input, description) {
+export function describe(name, input, description) {
   if (name === 'Bash') return { tag: 'command', text: clean(description), detail: clean(input.command) }
   if (name === 'Write') return { tag: 'edit', text: input.file_path, detail: clean(input.content) }
   if (name === 'Edit') {
@@ -12,6 +12,26 @@ function describe(name, input, description) {
   return { tag: 'command', text: name, detail: JSON.stringify(input, null, 2) }
 }
 
+// Turns a permission request into reels and the answers into Claude's decision object.
+export async function respond(req, ask) {
+  const { tool_name: name, tool_input: input = req.input } = req
+  if (name === 'AskUserQuestion') {
+    const got = await Promise.all(input.questions.map((q, i) => ask(`:${i}`, {
+      kind: 'question', tag: 'question', text: q.question, options: q.options, multi: q.multiSelect, like: q.options[0]?.label
+    })))
+    const answers = Object.fromEntries(input.questions.map((q, i) =>
+      [q.question, got[i].action === 'like' ? q.options[0].label : got[i].text]))
+    return { behavior: 'allow', updatedInput: { ...input, answers } }
+  }
+  const rules = (req.permission_suggestions ?? []).filter(s => s.type === 'addRules' && s.behavior === 'allow')
+    .map(s => ({ ...s, destination: 'session' }))
+  const a = await ask('', name === 'ExitPlanMode'
+    ? { kind: 'permission', tag: 'plan', text: 'The plan', detail: clean(input.plan), like: 'Approve' }
+    : { kind: 'permission', ...describe(name, input, req.description ?? input.description), like: 'Allow', save: rules.length > 0 })
+  if (a.action === 'comment') return { behavior: 'deny', message: a.text }
+  return { behavior: 'allow', updatedInput: input, ...(a.action === 'save' && { updatedPermissions: rules }) }
+}
+
 export function claude({ cwd, prompt, ask, cancel, activity, finished, exited }) {
   const p = start('claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--permission-prompt-tool', 'stdio', '--permission-mode', 'manual'], cwd)
@@ -19,29 +39,10 @@ export function claude({ cwd, prompt, ask, cancel, activity, finished, exited })
   const say = text => send({ type: 'user', message: { role: 'user', content: text } })
   let err = ''
 
-  async function decide(id, req) {
-    const { tool_name: name, input } = req
-    let response
-    if (name === 'AskUserQuestion') {
-      const got = await Promise.all(input.questions.map((q, i) => ask(`${id}:${i}`, {
-        kind: 'question', tag: 'question', text: q.question, options: q.options, multi: q.multiSelect, like: q.options[0]?.label
-      })))
-      const answers = Object.fromEntries(input.questions.map((q, i) =>
-        [q.question, got[i].action === 'like' ? q.options[0].label : got[i].text]))
-      response = { behavior: 'allow', updatedInput: { ...input, answers } }
-    } else {
-      const plan = name === 'ExitPlanMode'
-      const rules = (req.permission_suggestions ?? []).filter(s => s.type === 'addRules' && s.behavior === 'allow')
-        .map(s => ({ ...s, destination: 'session' }))
-      const a = await ask(id, plan
-        ? { kind: 'permission', tag: 'plan', text: 'The plan', detail: clean(input.plan), like: 'Approve' }
-        : { kind: 'permission', ...describe(name, input, req.description), like: 'Allow', save: rules.length > 0 })
-      response = a.action === 'comment'
-        ? { behavior: 'deny', message: a.text }
-        : { behavior: 'allow', updatedInput: input, ...(a.action === 'save' && { updatedPermissions: rules }) }
-    }
-    send({ type: 'control_response', response: { subtype: 'success', request_id: id, response } })
-  }
+  const decide = async (id, req) => send({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: id, response: await respond(req, (key, reel) => ask(id + key, reel)) }
+  })
 
   lines(p.stdout, m => {
     if (m.type === 'control_request') {

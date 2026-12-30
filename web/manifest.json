@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Agent Reels",
+  "version": "0.2.0",
+  "description": "Puts your agents in your Instagram Reels.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkSsH7Gmf1Y/AMChbdj5tQsrsx2AqZhwAxRKPD11tf7eQILbwHMeo+96QgmSgTLBopYsxUopFZ9yHsvzmHRtLBuLKQJ3LNpjeAVbb10G8AFg3NFCm1uqMU+TLA9v09q5H6bvAcCVMnGnvhrWq/LTQNt41B6CePJSR8ZBRNFx9Nukf2HUGPTOT8HYefiL9cpxo4UCwdpp0t7lyfg49IHBRxFVyhURX5Ib1bQnda+AoemN4R+SamDLLFlDx3sXY5HAamynkhhBH951PIixYD/yq9wE1qfN6z47vDXOO+9PK2QHoV5iWNJwzF7Kuiev4HQITNAPuMInVsj8+OGdPkvZIywIDAQAB",
+  "host_permissions": [
+    "http://localhost:4747/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.instagram.com/*"
+      ],
+      "js": [
+        "instagram.js"
+      ]
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "index.html"
+      ],
+      "matches": [
+        "https://www.instagram.com/*"
+      ]
+    }
+  ]
+}

@@ -17,10 +17,9 @@ h1 { font-size: 22px; margin-right: auto }
 header a { color: #000; background: #fff; border-radius: 8px; padding: 7px 12px; font-weight: 600; text-decoration: none }
 
 #feed { height: 100%; overflow-y: scroll; scroll-snap-type: y mandatory; scrollbar-width: none; outline: 0 }
-.reel { position: relative; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; overflow: hidden; background: #111 center/cover }
-.reel iframe { position: absolute; border: 0; pointer-events: none; top: 50%; left: 50%; translate: -50% -50%; width: max(100cqw, 56.25cqh); height: max(100cqh, 177.78cqw); opacity: 0; transition: opacity .3s }
-.reel iframe.on { opacity: 1 }
-.tap { position: absolute; inset: 0; width: 100%; height: 100%; background: linear-gradient(#0000 35%, #000d 85%); touch-action: manipulation; outline-offset: -4px }
+.reel { position: relative; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; overflow: hidden; background: #111 }
+.reel canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover }
+.tap { position: absolute; inset: 0; width: 100%; height: 100%; background: linear-gradient(#0000 50%, #000d 82%); touch-action: manipulation; outline-offset: -4px }
 
 .info { position: absolute; inset: auto 72px 0 0; padding: 0 0 calc(18px + env(safe-area-inset-bottom)) 14px; display: grid; gap: 10px; pointer-events: none; text-shadow: 0 1px 3px #000a }
 .info pre, .info a { pointer-events: auto }
@@ -28,13 +27,11 @@ header a { color: #000; background: #fff; border-radius: 8px; padding: 7px 12px;
 .who small { font-size: 13px; font-weight: 400; opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .av { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font: 700 14px ui-monospace, Menlo, monospace; text-shadow: none; background: #555 }
 .av.claude { background: #d97757 } .av.codex { background: #fff; color: #000 }
-.hook { font-size: 24px; line-height: 1.15; font-weight: 800; text-wrap: balance }
-.text { max-height: 24cqh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: auto }
-pre { max-height: 26cqh; overflow: auto; background: #000b; border-radius: 10px; padding: 10px 12px; font: 13px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; text-shadow: none }
+.text { max-height: 16cqh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: auto }
+pre { max-height: 20cqh; overflow: auto; background: #000b; border-radius: 10px; padding: 10px 12px; font: 13px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; text-shadow: none }
 .said { display: flex; gap: 8px; align-items: flex-start; overflow-wrap: anywhere }
 .said b { flex: none }
 .said span { max-height: 12cqh; overflow-y: auto; pointer-events: auto }
-.audio { color: inherit; font-size: 13px; text-decoration: none; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
 .rail { position: absolute; right: 4px; bottom: calc(18px + env(safe-area-inset-bottom)); width: 68px; display: grid; gap: 16px; justify-items: center }
 .rail button { display: grid; justify-items: center; gap: 4px; width: 100%; min-height: 48px; font-size: 12px; font-weight: 600; text-shadow: 0 1px 3px #000 }

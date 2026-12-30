@@ -5,32 +5,40 @@ import { homedir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { claude } from './claude.mjs'
+import { claude, respond } from './claude.mjs'
 import { codex } from './codex.mjs'
 import { opinion, requireSubscription } from './cli.mjs'
+import { install, uninstall } from './install.mjs'
+
+if (process.argv[2] === 'install') { install(); process.exit() }
+if (process.argv[2] === 'uninstall') { uninstall(); process.exit() }
 
 const PORT = Number(process.env.PORT ?? 4747)
 const WEB = fileURLToPath(new URL('../web/', import.meta.url))
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' }
+// Fixed by the key in web/manifest.json.
+const EXTENSION = 'chrome-extension://kcglbjmcmknfmelmogkpcochjegffnhe'
 const AGENTS = { claude, codex }
 
-const sessions = new Map(), reels = new Map(), waiting = new Map(), clients = new Set()
+const sessions = new Map(), reels = new Map(), waiting = new Map(), gone = new Map(), clients = new Set()
+let polled = 0
 
 const snapshot = () => JSON.stringify({
   cwd: process.cwd(),
-  sessions: [...sessions.values()].map(({ agent, cwd, prompt, activity, busy, id }) => ({ id, agent, cwd, prompt, activity, busy })),
+  sessions: [...sessions.values()].map(({ run, ...s }) => s),
   reels: [...reels.values()]
 })
 const push = () => { const s = `data: ${snapshot()}\n\n`; for (const c of clients) c.write(s) }
 
-function post(session, key, reel) {
+function post(session, key, reel, onGone) {
   const id = randomUUID()
   reels.set(id, { id, key, session: session.id, agent: session.agent, status: 'open', options: [], ...reel })
+  if (onGone) gone.set(id, onGone)
   return new Promise(res => { waiting.set(id, res); push() })
 }
 
 function drop(match) {
-  for (const r of reels.values()) if (r.status !== 'answered' && match(r)) { reels.delete(r.id); waiting.delete(r.id) }
+  for (const r of reels.values()) if (r.status !== 'answered' && match(r)) { reels.delete(r.id); waiting.delete(r.id); gone.get(r.id)?.(); gone.delete(r.id) }
   push()
 }
 
@@ -38,6 +46,7 @@ function answer(reel, a) {
   const go = waiting.get(reel.id)
   if (!go) return
   waiting.delete(reel.id)
+  gone.delete(reel.id)
   reel.status = 'answered'
   reel.liked = a.action === 'like'
   reel.saved = a.action === 'save'
@@ -115,10 +124,10 @@ function decide({ id, action, text }) {
   const reel = reels.get(id)
   if (!reel || reel.status !== 'open') throw new Error('This reel is gone')
   text = String(text ?? '').trim()
-  if (action === 'send' && reel.kind !== 'crash') return void forward(reel)
+  if (action === 'send' && reel.kind !== 'crash' && !reel.mute) return void forward(reel)
   if (action === 'save' && reel.save) return answer(reel, { action })
   if (action === 'like' && reel.like) return answer(reel, { action })
-  if (action === 'comment' && text && reel.kind !== 'crash') {
+  if (action === 'comment' && text && reel.kind !== 'crash' && !reel.mute) {
     if (reel.kind === 'permission' && /^(yes|y)$/i.test(text)) return answer(reel, { action: 'like', text })
     const bare = reel.kind === 'permission' && /^(no|n)$/i.test(text)
     return answer(reel, { action, text, bare })
@@ -126,15 +135,43 @@ function decide({ id, action, text }) {
   throw new Error('That does nothing here')
 }
 
-const routes = {
-  '/api/start': open,
-  '/api/decide': decide,
-  '/api/stop': ({ id }) => { const s = sessions.get(id); if (s) { sessions.delete(id); drop(r => r.session === id); s.run.stop() } }
+// Hooks from sessions running anywhere on this machine. The reply is what the hook prints.
+async function hook({ agent, input, prompt }, res) {
+  const event = input.hook_event_name, key = `${agent}:${input.session_id}`
+  const s = sessions.get(key) ?? { id: key, agent, busy: false }
+  sessions.set(key, s)
+  s.cwd = input.cwd
+  // Injected notices arrive as prompts too, wrapped in tags.
+  s.prompt = [input.prompt, s.prompt, prompt].find(p => p && !p.startsWith('<')) ?? ''
+  // Anything new from a session means its finished turn was seen.
+  drop(r => r.session === key && r.kind === 'done')
+  if (event === 'UserPromptSubmit' || event === 'SessionEnd') return {}
+
+  const tag = randomUUID()
+  let release
+  const stopped = new Promise(resolve => { release = () => resolve({}) })
+  const ask = (k, reel) => post(s, tag + k, { ...reel, prompt: s.prompt }, release)
+
+  if (event === 'PermissionRequest') {
+    // Codex holds its own prompt while a hook thinks, so only hold it for someone watching.
+    if (agent === 'codex' && !clients.size && Date.now() - polled > 5000) return {}
+    res.on('close', () => drop(r => r.session === key && r.key.startsWith(tag)))
+    const decided = respond(input, ask).then(d => {
+      const decision = agent === 'claude' ? d : { behavior: d.behavior, ...(d.message && { message: d.message }) }
+      return { out: { hookSpecificOutput: { hookEventName: event, decision } } }
+    })
+    return Promise.race([decided, stopped])
+  }
+  // Agents don't take hook feedback as the user's word, so a finished turn is notice only.
+  if (event === 'Stop') post(s, tag, { kind: 'done', tag: 'done', text: input.last_assistant_message || 'Done.', prompt: s.prompt, like: 'Got it', mute: true })
+  return {}
 }
+
+const routes = { '/api/start': open, '/api/decide': decide, '/api/hook': hook }
 
 async function body(req) {
   let s = ''
-  for await (const c of req) if ((s += c).length > 100_000) throw new Error('Too long')
+  for await (const c of req) if ((s += c).length > 5_000_000) throw new Error('Too long')
   return JSON.parse(s)
 }
 
@@ -147,9 +184,12 @@ const server = http.createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://localhost')
 
   if (req.method === 'POST') {
-    if (!hosts.some(h => req.headers.origin === `http://${h}`) || req.headers['content-type'] !== 'application/json') return json(403, { error: 'forbidden' })
+    if (![...hosts.map(h => `http://${h}`), EXTENSION].includes(req.headers.origin) || req.headers['content-type'] !== 'application/json') return json(403, { error: 'forbidden' })
     if (!Object.hasOwn(routes, pathname)) return json(404, { error: 'not found' })
-    try { await routes[pathname](await body(req)); json(200, {}) } catch (e) { json(400, { error: e.message }) }
+    try { json(200, await routes[pathname](await body(req), res) ?? {}) } catch (e) { json(400, { error: e.message }) }
+  } else if (pathname === '/api/state') {
+    polled = Date.now()
+    json(200, JSON.parse(snapshot()))
   } else if (pathname === '/api/events') {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
     clients.add(res)
@@ -164,7 +204,7 @@ const server = http.createServer(async (req, res) => {
     } catch { json(404, { error: 'not found' }) }
   }
 })
-const quit = () => { for (const s of sessions.values()) s.run.stop(); process.exit() }
+const quit = () => { for (const s of sessions.values()) s.run?.stop(); process.exit() }
 process.on('SIGINT', quit)
 process.on('SIGTERM', quit)
 server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is taken. Try PORT=4748` : e.message); process.exit(1) })

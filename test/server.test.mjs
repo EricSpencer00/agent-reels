@@ -79,6 +79,34 @@ test('liking accepts for Codex', async () => assert.equal(await decision('codex'
 test('saving accepts for the session', async () => assert.equal(await decision('codex', 'save'), 'acceptForSession'))
 test('sending lets the other agent decide', async () => assert.equal(await decision('codex', 'send'), 'decline'))
 
+const hook = (agent, input) => new Promise(res => {
+  const p = spawn(process.execPath, ['src/hook.mjs', agent], { env: { PATH: process.env.PATH, AGENT_REELS_PORT: PORT } })
+  let out = ''
+  p.stdout.on('data', d => (out += d))
+  p.on('close', () => res(out))
+  p.stdin.end(JSON.stringify({ cwd: '/tmp', ...input }))
+  hook.last = p
+})
+const ls = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'ls' } }
+
+for (const agent of ['claude', 'codex']) test(`a local ${agent} session gets its answer from the feed`, async () => {
+  const session_id = `s-${agent}`
+  await hook(agent, { hook_event_name: 'UserPromptSubmit', session_id, prompt: 'list files' })
+  const watching = until(r => r.session === `${agent}:${session_id}` && r.status === 'open')
+  const out = hook(agent, { ...ls, session_id })
+  const reel = await watching
+  assert.equal(reel.prompt, 'list files')
+  await post('/api/decide', { id: reel.id, action: 'comment', text: 'use find' })
+  assert.deepEqual(JSON.parse(await out).hookSpecificOutput, { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'use find' } })
+})
+test('answering in the terminal removes the reel', async () => {
+  hook('claude', { ...ls, session_id: 'gone' })
+  const reel = await until(r => r.session === 'claude:gone')
+  hook.last.kill()
+  await new Promise(r => setTimeout(r, 200))
+  assert.equal((await post('/api/decide', { id: reel.id, action: 'like' })).status, 400)
+})
+
 test('other origins and hosts are refused', async () => {
   assert.equal((await post('/api/start', {}, { origin: 'https://evil.example' })).status, 403)
   const status = await new Promise(res => http.get({ port: PORT, host: '127.0.0.1', path: '/api/events', headers: { host: 'evil.example' } }, r => { res(r.statusCode); r.destroy() }))

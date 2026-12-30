@@ -1,5 +1,6 @@
-import { SLOP } from './slop.js'
+import { video } from './video.js'
 import { live } from './live.js'
+import { ext } from './ext.js'
 import { demo } from './demo.js'
 
 const $ = (s, el = document) => el.querySelector(s)
@@ -15,26 +16,7 @@ const ICON = {
 }
 const other = a => (a === 'claude' ? 'codex' : 'claude')
 
-const HOOKS = {
-  command: ['{a} wants to run this INSANE command 🤯', 'This ONE command changes EVERYTHING', 'Nobody is talking about this command 🤫', 'POV: {a} found your terminal 💀'],
-  edit: ['{a} just rewrote my ENTIRE file 😱', 'Senior devs HATE this edit', 'I let {a} touch my code. Watch this 👀', '$10,000 edit. Zero coding.'],
-  question: ['99% of devs get this WRONG ❌', '{a} asked me THIS and I froze 🥶', 'Your answer says a lot about you 👇', 'STOP scrolling. {a} needs you 🛑'],
-  plan: ['{a} just dropped the FULL blueprint 🗺️', 'Steal my exact plan (free) 👇', 'This plan replaced my whole team'],
-  tokens: ['You are BURNING tokens 🔥', 'This saves 90% of your tokens (not clickbait)'],
-  money: ['Type this into {a} and make $1,000 this weekend 💰', 'The LAZIEST way to make money with {a}'],
-  done: ['{a} is DONE. It’s actually over 🚨', 'One prompt. This is the result 🤯', 'I can’t believe {a} built this'],
-  fail: ['{a} just BROKE and I’m shaking 😭'],
-  work: ['{a} is cooking 🧑‍🍳', 'Wait for it… ⏳', 'Watch till the end 👀']
-}
-const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
 const cap = s => s[0].toUpperCase() + s.slice(1)
-const turns = {}
-function dress(r) {
-  const pool = SLOP[r.tag] ?? SLOP.money
-  const n = (turns[r.tag] = (turns[r.tag] ?? hash(r.tag + Date.now()) % pool.length) + 1)
-  const hooks = HOOKS[r.failed ? 'fail' : r.tag]
-  return { video: pool[n % pool.length], hook: (r.hook ?? hooks[n % hooks.length]).replaceAll('{a}', cap(r.agent)) }
-}
 
 function el(tag, cls, text) {
   const e = document.createElement(tag)
@@ -49,14 +31,13 @@ let state = { sessions: [], reels: [], cwd: '' }, api, muted = true, current, he
 const nodes = new Map()
 
 function build(r) {
-  const d = dress(r), n = el('section', 'reel')
-  Object.assign(n, { d, reel: r })
-  n.style.backgroundImage = `url(https://i.ytimg.com/vi/${d.video[0]}/oar2.jpg), url(https://i.ytimg.com/vi/${d.video[0]}/hqdefault.jpg)`
+  const n = el('section', 'reel')
+  Object.assign(n, { reel: r, video: video(r) })
   const tap = el('button', 'tap')
   tap.setAttribute('aria-label', 'Sound')
   tap.onclick = onTap(n)
   const info = el('div', 'info'), rail = el('div', 'rail')
-  n.append(tap, info, rail)
+  n.append(n.video.canvas, tap, info, rail)
   for (const k of ['like', 'comment', 'send', 'save']) {
     const b = el('button', k)
     b.innerHTML = icon(k)
@@ -78,7 +59,7 @@ function paint(n, r) {
   info.replaceChildren()
   const who = el('div', 'who')
   who.append(avatar(r.agent), el('span', '', NAME[r.agent]), el('small', '', r.where ?? ''))
-  info.append(who, el('div', 'hook', n.d.hook))
+  info.append(who)
   if (r.text && r.text !== r.detail) info.append(el('div', 'text', r.text))
   if (r.detail) info.append(el('pre', '', r.detail))
   const say = c => { const p = el('div', 'said'); p.append(el('b', '', NAME[c.by]), el('span', '', c.text)); info.append(p) }
@@ -86,16 +67,13 @@ function paint(n, r) {
   if (r.note) say(r.note)
   if (r.answer) say(r.answer)
   if (r.reply) say(r.reply)
-  const audio = el('a', 'audio', `♫ Original audio · ${n.d.video[1]}`)
-  Object.assign(audio, { href: `https://www.youtube.com/shorts/${n.d.video[0]}`, target: '_blank', rel: 'noopener' })
-  info.append(audio)
   if ($('pre', n)) $('pre', n).scrollTop = scroll
 
   const by = r.answer?.by
   const rail = {
     like: [r.like, r.liked],
-    comment: [r.kind === 'work' || r.kind === 'crash' ? null : r.kind === 'permission' ? 'No' : r.kind === 'done' ? 'Next' : 'Answer', r.answer && !r.liked && !r.saved],
-    send: [r.kind === 'work' || r.kind === 'crash' ? null : cap(other(r.agent)), r.status === 'sent' || (by && by !== 'you')],
+    comment: [r.kind === 'work' || r.kind === 'crash' || r.mute ? null : r.kind === 'permission' ? 'No' : r.kind === 'done' ? 'Next' : 'Answer', r.answer && !r.liked && !r.saved],
+    send: [r.kind === 'work' || r.kind === 'crash' || r.mute ? null : cap(other(r.agent)), r.status === 'sent' || (by && by !== 'you')],
     save: [r.save ? 'Always' : null, r.saved]
   }
   for (const [k, [label, on]] of Object.entries(rail)) {
@@ -111,10 +89,11 @@ function paint(n, r) {
 
 // The last reel shows whatever the agents are doing right now.
 function tail() {
+  if (only) return null
   const s = state.sessions.find(s => s.busy)
-  if (s) return { id: `work-${s.id}`, agent: s.agent, kind: 'work', tag: 'done', hook: HOOKS.work[hash(s.id) % 3], text: s.activity, status: 'open', where: s.cwd }
+  if (s) return { id: `work-${s.id}`, agent: s.agent, kind: 'work', tag: 'done', text: s.activity, status: 'open', where: s.cwd }
   if (state.reels.some(r => r.status !== 'answered')) return null
-  return { id: 'idle', agent: 'claude', kind: 'work', tag: 'money', hook: 'POV: {a} has nothing to do 😴', like: 'New task', status: 'open' }
+  return { id: 'idle', agent: 'claude', kind: 'work', tag: 'money', like: 'New task', status: 'open' }
 }
 
 function render(next) {
@@ -126,7 +105,7 @@ function render(next) {
   const t = tail()
   if (t) list.push(t)
   const keep = new Set(list.map(r => r.id))
-  for (const [id, n] of nodes) if (!keep.has(id)) { n.remove(); nodes.delete(id) }
+  for (const [id, n] of nodes) if (!keep.has(id)) { n.video.stop(); n.remove(); nodes.delete(id) }
   list.forEach((r, i) => {
     let n = nodes.get(r.id)
     if (!n) { nodes.set(r.id, (n = build(r))); watcher.observe(n) }
@@ -158,38 +137,17 @@ const watcher = new IntersectionObserver(es => {
 
 function play(n) {
   if (current === n) return
-  $('iframe', current ?? n)?.remove()
+  current?.video.stop()
   current = n
   heading = null
-  const [id] = n.d.video, f = el('iframe')
-  f.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=1&controls=0&loop=1&playlist=${id}&playsinline=1&rel=0&disablekb=1&enablejsapi=1`
-  f.allow = 'autoplay; encrypted-media'
-  f.title = `Short by ${n.d.video[1]}`
-  f.tabIndex = -1
-  f.onload = () => f.contentWindow.postMessage('{"event":"listening"}', YT)
-  n.prepend(f)
+  n.video.play(!muted)
   if (n === feed.lastElementChild || n.nextElementSibling === feed.lastElementChild) api.more?.()
 }
-const YT = 'https://www.youtube-nocookie.com'
-const sound = () => $('iframe', current)?.contentWindow.postMessage(
-  JSON.stringify({ event: 'command', func: muted ? 'mute' : 'unMute', args: [] }), YT)
-// The poster stays up until the Short plays and YouTube's controls fade.
-addEventListener('message', e => {
-  const f = current && $('iframe', current)
-  if (e.origin !== YT || e.source !== f?.contentWindow || f.dataset.playing) return
-  let m
-  try { m = JSON.parse(e.data) } catch { return }
-  if ((m.info?.playerState ?? m.info) !== 1) return
-  f.dataset.playing = 1
-  setTimeout(() => f.classList.add('on'), 2600)
-  if (!muted) sound()
-})
-
 function onTap(n) {
   let timer
   return () => {
     if (timer) { clearTimeout(timer); timer = null; return press(n, 'like') }
-    timer = setTimeout(() => { timer = null; muted = !muted; sound() }, 280)
+    timer = setTimeout(() => { timer = null; muted = !muted; n.video.sound(!muted) }, 280)
   }
 }
 
@@ -284,11 +242,13 @@ function toast(text) {
   toasting = setTimeout(() => ($('#toast').textContent = ''), 4000)
 }
 
+const only = new URLSearchParams(location.search).get('only')
 const isLive = !new URLSearchParams(location.search).has('demo') &&
   (await fetch('./', { method: 'HEAD' }).catch(() => null))?.headers.get('x-agent-reels') === 'live'
-if (!isLive) {
+if (only) $('header').remove()
+else if (!isLive) {
   $('h1').textContent = 'Reels demo'
   $('#repo').hidden = false
   $('form', compose).cwd.remove()
 }
-api = isLive ? live(render, toast) : demo(render)
+api = only ? ext(render, only) : isLive ? live(render, toast) : demo(render)

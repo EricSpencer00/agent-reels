@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 
 // API keys never reach the CLIs, so they fall back to the subscription login.
 const DROP = /^(ANTHROPIC_|OPENAI_|CODEX_API|CODEX_ACCESS|CLAUDE_CODE_USE_|CLAUDECODE$|CLAUDE_CODE_ENTRYPOINT$|CLAUDE_CODE_SESSION|CLAUDE_CODE_CHILD)/
-export const env = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !DROP.test(k)))
+// AGENT_REELS tells the hooks to stay quiet in sessions the server already drives.
+export const env = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !DROP.test(k))), AGENT_REELS: '1' })
 
 export const start = (cmd, args, cwd) =>
   spawn(cmd, args, { cwd, env: env(), shell: process.platform === 'win32' })
