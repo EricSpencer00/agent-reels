@@ -9,11 +9,15 @@ import { claude, respond } from './claude.mjs'
 import { codex } from './codex.mjs'
 import { opinion, requireSubscription } from './cli.mjs'
 import { install, uninstall } from './install.mjs'
+import { host as phoneHost, known, pair, phone, push as notify, setPush, unpair } from './phone.mjs'
+
+const PORT = Number(process.env.PORT ?? 4747)
 
 if (process.argv[2] === 'install') { install(); process.exit() }
 if (process.argv[2] === 'uninstall') { uninstall(); process.exit() }
+if (process.argv[2] === 'phone') { phone(PORT); process.exit() }
+if (process.argv[2] === 'unpair') { unpair(); process.exit() }
 
-const PORT = Number(process.env.PORT ?? 4747)
 const WEB = fileURLToPath(new URL('../web/', import.meta.url))
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' }
 // Fixed by the key in web/manifest.json.
@@ -34,6 +38,7 @@ function post(session, key, reel, onGone) {
   const id = randomUUID()
   reels.set(id, { id, key, session: session.id, agent: session.agent, status: 'open', options: [], ...reel })
   if (onGone) gone.set(id, onGone)
+  notify(reels.get(id))
   return new Promise(res => { waiting.set(id, res); push() })
 }
 
@@ -177,14 +182,28 @@ async function body(req) {
 
 const server = http.createServer(async (req, res) => {
   const port = server.address()?.port
-  const hosts = [`localhost:${port}`, `127.0.0.1:${port}`]
-  const json = (code, o) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(o))
-  // A like runs a command, so other sites and rebound hostnames are refused.
-  if (!hosts.includes(req.headers.host)) return json(403, { error: 'forbidden' })
+  const json = (code, o, head) => res.writeHead(code, { 'content-type': 'application/json', ...head }).end(JSON.stringify(o))
   const { pathname } = new URL(req.url, 'http://localhost')
+  // A like runs a command, so other sites and rebound hostnames are refused.
+  // Anything that came through a proxy is a phone, whatever host it claims.
+  const remote = 'x-forwarded-for' in req.headers || ![`localhost:${port}`, `127.0.0.1:${port}`].includes(req.headers.host)
+  const token = /^Bearer (.+)/.exec(req.headers.authorization)?.[1] ?? /(?:^|; )reels=([^;]+)/.exec(req.headers.cookie)?.[1]
+  if (remote) {
+    if (!phoneHost() || req.headers.host !== phoneHost()) return json(403, { error: 'forbidden' })
+    if (pathname === '/api/pair' && req.method === 'POST') {
+      try {
+        const made = pair((await body(req)).code)
+        return json(200, { token: made }, { 'set-cookie': `reels=${made}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict` })
+      } catch (e) { return json(400, { error: e.message }) }
+    }
+    if (pathname.startsWith('/api/') && (!known(token) || pathname === '/api/hook')) return json(401, { error: 'Pair this phone first' })
+  }
+  const origins = remote ? [`https://${phoneHost()}`] : [`http://localhost:${port}`, `http://127.0.0.1:${port}`, EXTENSION]
+  const native = remote && !req.headers.origin && req.headers.authorization
 
   if (req.method === 'POST') {
-    if (![...hosts.map(h => `http://${h}`), EXTENSION].includes(req.headers.origin) || req.headers['content-type'] !== 'application/json') return json(403, { error: 'forbidden' })
+    if (!(native || origins.includes(req.headers.origin)) || req.headers['content-type'] !== 'application/json') return json(403, { error: 'forbidden' })
+    if (remote && pathname === '/api/push') { setPush(token, String((await body(req)).token).replace(/[^0-9a-f]/gi, '')); return json(200, {}) }
     if (!Object.hasOwn(routes, pathname)) return json(404, { error: 'not found' })
     try { json(200, await routes[pathname](await body(req), res) ?? {}) } catch (e) { json(400, { error: e.message }) }
   } else if (pathname === '/api/state') {
