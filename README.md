@@ -2,7 +2,7 @@
 
 Every decision Claude Code and Codex need, as a Reel.
 
-[Demo](https://ericspencer00.github.io/agent-reels/) (simulated, runs nothing)
+[Demo](https://ericspencer.us/agent-reels/) (simulated, runs nothing)
 
 ## Run it for real
 
