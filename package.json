@@ -1,0 +1,12 @@
+{
+  "name": "agent-reels",
+  "version": "0.1.0",
+  "description": "Every decision Claude Code and Codex need, as a Reel.",
+  "type": "module",
+  "bin": "src/server.mjs",
+  "files": ["src", "web"],
+  "scripts": { "start": "node src/server.mjs", "test": "node --test" },
+  "engines": { "node": ">=20" },
+  "repository": "github:EricSpencer00/agent-reels",
+  "license": "MIT"
+}
