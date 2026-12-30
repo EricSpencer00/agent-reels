@@ -31,6 +31,7 @@ require('readline').createInterface({ input: process.stdin }).on('line', l => {
 }
 
 const PORT = 4799, BASE = `http://localhost:${PORT}`
+const home = mkdtempSync(join(tmpdir(), 'reels-home-'))
 let server
 const post = (path, body, headers = {}) => fetch(BASE + path, {
   method: 'POST', headers: { origin: BASE, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body)
@@ -56,7 +57,7 @@ before(async () => {
     writeFileSync(join(bin, name), `#!/usr/bin/env node\n${code}`)
     chmodSync(join(bin, name), 0o755)
   }
-  server = spawn(process.execPath, ['src/server.mjs'], { env: { ...process.env, PORT, PATH: `${bin}:${process.env.PATH}`, ANTHROPIC_API_KEY: 'x' } })
+  server = spawn(process.execPath, ['src/server.mjs'], { env: { ...process.env, PORT, AGENT_REELS_HOME: home, PATH: `${bin}:${process.env.PATH}`, ANTHROPIC_API_KEY: 'x' } })
   await new Promise(r => server.stdout.once('data', r))
 })
 after(() => server.kill())
@@ -111,4 +112,27 @@ test('other origins and hosts are refused', async () => {
   assert.equal((await post('/api/start', {}, { origin: 'https://evil.example' })).status, 403)
   const status = await new Promise(res => http.get({ port: PORT, host: '127.0.0.1', path: '/api/events', headers: { host: 'evil.example' } }, r => { res(r.statusCode); r.destroy() }))
   assert.equal(status, 403)
+})
+
+test('a phone needs a pairing link that works once', async () => {
+  process.env.AGENT_REELS_HOME = home
+  const { invite } = await import('../src/phone.mjs')
+  const host = 'mac.example.ts.net:4747', code = invite(host).split('=')[1]
+  const call = (path, { body, ...headers } = {}) => new Promise((res, rej) => {
+    const r = http.request({ port: PORT, host: '127.0.0.1', path, method: body ? 'POST' : 'GET', headers: { host, 'x-forwarded-for': '100.1.1.1', 'content-type': 'application/json', ...headers } }, m => {
+      let s = ''
+      m.on('data', d => (s += d)).on('end', () => res({ status: m.statusCode, body: JSON.parse(s) }))
+    })
+    r.on('error', rej)
+    r.end(body && JSON.stringify(body))
+  })
+  assert.equal((await call('/api/state')).status, 401)
+  assert.equal((await call('/api/state', { host: `localhost:${PORT}` })).status, 403)
+  assert.equal((await call('/api/pair', { body: { code: 'nope' } })).status, 400)
+  const { token } = (await call('/api/pair', { body: { code } })).body
+  assert.equal((await call('/api/pair', { body: { code } })).status, 400)
+  assert.equal((await call('/api/state', { cookie: `reels=${token}` })).status, 200)
+  assert.equal((await call('/api/hook', { authorization: `Bearer ${token}`, body: {} })).status, 401)
+  assert.equal((await call('/api/decide', { cookie: `reels=${token}`, origin: 'https://evil.example', body: {} })).status, 403)
+  assert.equal((await call('/api/push', { authorization: `Bearer ${token}`, body: { token: 'ab12' } })).status, 200)
 })
